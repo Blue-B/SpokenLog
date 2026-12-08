@@ -270,6 +270,7 @@ void main() {
           'models': 0,
           'transcription': 0,
           'language': 0,
+          'privacy': 0,
           'licenses': 0,
         };
 
@@ -284,8 +285,10 @@ void main() {
           onTranscription: () =>
               counts['transcription'] = counts['transcription']! + 1,
           onDisplayLanguage: () => counts['language'] = counts['language']! + 1,
+          onPrivacyPolicy: () => counts['privacy'] = counts['privacy']! + 1,
           onLicenses: () => counts['licenses'] = counts['licenses']! + 1,
         ),
+        size: const Size(390, 1600),
       );
 
       for (final entry in const {
@@ -294,6 +297,7 @@ void main() {
         'settings-local-models': 'models',
         'settings-transcription': 'transcription',
         'settings-display-language': 'language',
+        'settings-privacy': 'privacy',
         'settings-licenses': 'licenses',
       }.entries) {
         await tester.tap(find.byKey(ValueKey(entry.key)));

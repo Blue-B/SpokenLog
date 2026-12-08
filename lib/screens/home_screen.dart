@@ -1639,6 +1639,18 @@ class _HomeScreenState extends State<HomeScreen> {
         '${_language.displayLabel(useEnglish: _useEnglish)}';
   }
 
+  Future<void> _openPlayPrivacyPolicy() async {
+    try {
+      if (await launchUrl(
+        Uri.parse('https://github.com/Blue-B/SpokenLog/blob/main/docs/play-privacy.md'),
+        mode: LaunchMode.externalApplication,
+      )) return;
+    } catch (_) {}
+    if (!mounted) return;
+    _message(_t('개인정보처리방침을 열 수 없습니다.',
+        'Could not open the privacy policy.'), error: true);
+  }
+
   Future<void> _showAppSettings() async {
     unawaited(_refreshConnections());
     await showModalBottomSheet<void>(
@@ -1673,6 +1685,9 @@ class _HomeScreenState extends State<HomeScreen> {
                 onStorage: () => unawaited(_showStorageManagement()),
                 onAiConnection: _mcpSupported
                     ? () => unawaited(_showMcpSettings())
+                    : null,
+                onPrivacyPolicy: const bool.fromEnvironment('SPOKENLOG_PLAY')
+                    ? () => unawaited(_openPlayPrivacyPolicy())
                     : null,
                 onLicenses: () => showLicensePage(
                   context: context,

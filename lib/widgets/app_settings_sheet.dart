@@ -13,6 +13,7 @@ class AppSettingsSheet extends StatelessWidget {
     this.useEnglish = false,
     this.onStorage,
     this.onLicenses,
+    this.onPrivacyPolicy,
     this.onAiConnection,
     this.speechSummary,
     this.languageLabel,
@@ -28,6 +29,7 @@ class AppSettingsSheet extends StatelessWidget {
   final bool useEnglish;
   final VoidCallback? onStorage;
   final VoidCallback? onLicenses;
+  final VoidCallback? onPrivacyPolicy;
   final VoidCallback? onAiConnection;
 
   /// e.g. "This phone · SenseVoice · Auto detect".
@@ -164,6 +166,12 @@ class AppSettingsSheet extends StatelessWidget {
                       _t('녹음, 모델이 쓰는 용량 보기와 지우기',
                           'See and delete what recordings and models use'),
                       onStorage!),
+                if (onPrivacyPolicy != null)
+                  entry('settings-privacy', Icons.privacy_tip_outlined,
+                      _t('개인정보처리방침', 'Privacy policy'),
+                      _t('녹음과 앱 데이터의 처리 방식',
+                          'How recordings and app data are handled'),
+                      onPrivacyPolicy!),
                 if (onLicenses != null)
                   entry('settings-licenses', Icons.info_outline_rounded,
                       _t('오픈소스 라이선스', 'Open-source licenses'),
