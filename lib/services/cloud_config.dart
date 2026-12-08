@@ -14,7 +14,10 @@ class CloudConfig {
   });
 
   static const fromEnvironment = CloudConfig(
-    serverUrl: String.fromEnvironment('SPOKENLOG_CLOUD_URL'),
+    // The first Play release ships without SpokenLog accounts or reward ads.
+    serverUrl: bool.fromEnvironment('SPOKENLOG_PLAY')
+        ? ''
+        : String.fromEnvironment('SPOKENLOG_CLOUD_URL'),
     // Web OAuth client: the audience of ID tokens issued on Android.
     androidServerClientId: String.fromEnvironment('GOOGLE_SERVER_CLIENT_ID'),
     // Desktop OAuth client; Google treats its secret as non-confidential.

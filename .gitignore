@@ -55,8 +55,12 @@ app.*.map.json
 !/android/app/
 /android/app/*
 !/android/app/proguard-rules.pro
+!/android/app/build.gradle.kts
 !/android/app/src/
 /android/app/src/*
 !/android/app/src/main/
 /android/app/src/main/*
 !/android/app/src/main/AndroidManifest.xml
+!/android/app/src/play/
+/android/app/src/play/*
+!/android/app/src/play/AndroidManifest.xml

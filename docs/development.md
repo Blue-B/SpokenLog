@@ -2,7 +2,7 @@
 
 [Back to README](../README.md)
 
-Use Flutter stable. The local setup was tested with Flutter 3.47.5. Android builds require an Android SDK and JDK; Windows builds require Windows and Visual Studio's desktop C++ tools. Check installed toolchains with `flutter doctor`.
+Use Flutter stable. The Android Play build was prepared with Flutter 3.50.1. Android builds require an Android SDK and JDK; Windows builds require Windows and Visual Studio's desktop C++ tools. Check installed toolchains with `flutter doctor`.
 
 ## Local setup
 
@@ -27,7 +27,20 @@ flutter test
 flutter build apk --release
 ```
 
-On Windows, also run `flutter build windows --release`. CI additionally applies the Windows executable/window branding. Generated runner files and build output are ignored; keep `pubspec.lock` and the custom Android manifest in version control.
+On Windows, also run `flutter build windows --release`. CI additionally applies the Windows executable/window branding. Most generated runner files and build output are ignored. Keep `pubspec.lock`, the Android app build configuration, and the custom Android manifests in version control.
+
+## Google Play build
+
+Use the same runner setup as above. Set `SPOKENLOG_UPLOAD_KEYSTORE` to the absolute path of the Play upload keystore (alias `upload`) and `SPOKENLOG_UPLOAD_PASSWORD` to its password. Never commit the keystore or its password. Use the same upload key for future releases, and increment the build number for each upload.
+
+```sh
+flutter build appbundle --release --dart-define=SPOKENLOG_PLAY=true \
+  --build-name=0.2.6 --build-number=18
+```
+
+The bundle is `build/app/outputs/bundle/release/app-release.aab`. This build has no GitHub updater or APK install permission, and does not enable SpokenLog cloud accounts or ads. It retains both local transcription and user-configured cloud providers. A regular `flutter build apk --release` is still the direct-download build.
+
+The Play install is signed differently from the existing GitHub APK. Before removing a GitHub installation, export important recordings and transcripts outside the app. Re-import the audio in the Play app; this does not restore the old library, edits or collections.
 
 ## CI and device checks
 

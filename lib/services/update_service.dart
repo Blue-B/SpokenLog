@@ -36,18 +36,19 @@ class UpdateService {
   static final latestRelease =
       Uri.parse('https://api.github.com/repos/Blue-B/SpokenLog/releases/latest');
   static const _channel = MethodChannel('spokenlog_audio');
+  static const _playBuild = bool.fromEnvironment('SPOKENLOG_PLAY');
 
   final http.Client _client;
 
-  /// Android, and Windows copies installed by the Setup (a ZIP copy has no
-  /// uninstaller next to it and would get a second, installed copy).
+  /// Sideloaded Android, and Windows copies installed by the Setup (a ZIP
+  /// copy has no uninstaller next to it and would get a second, installed copy).
   static bool get supported =>
-      Platform.isAndroid ||
+      (Platform.isAndroid && !_playBuild) ||
       (Platform.isWindows &&
           File('${File(Platform.resolvedExecutable).parent.path}\\unins000.exe').existsSync());
 
   static String? get assetForPlatform => Platform.isAndroid
-      ? 'SpokenLog-Android.apk'
+      ? (_playBuild ? null : 'SpokenLog-Android.apk')
       : Platform.isWindows
           ? 'SpokenLog-Windows-x64-Setup.exe'
           : null;
@@ -168,6 +169,7 @@ class UpdateService {
   /// installer starts the new version; the caller should quit right after.
   Future<void> install(File package) async {
     if (Platform.isAndroid) {
+      if (_playBuild) throw UnsupportedError('Google Play manages updates.');
       await _channel.invokeMethod<void>('installApk', {'path': package.path});
     } else if (Platform.isWindows) {
       await Process.start(
