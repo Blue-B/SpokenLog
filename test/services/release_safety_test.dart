@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:archive/archive.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -13,6 +14,8 @@ import 'package:voice_transcriber/models/transcription_result.dart';
 import 'package:voice_transcriber/services/cloudflare_transcription_service.dart';
 import 'package:voice_transcriber/services/local_wav_input.dart';
 import 'package:voice_transcriber/services/recording_service.dart';
+import 'package:voice_transcriber/services/library_backup.dart';
+import 'package:voice_transcriber/services/groq_transcription_service.dart';
 import 'package:voice_transcriber/services/wav_upload_chunk_service.dart';
 
 Uint8List wav({
@@ -404,11 +407,133 @@ void main() {
     expect((await service.loadRecordings()).single.transcript, isEmpty);
   });
 
+  test('restore after a clean install keeps dates, audio, edits, groups and Trash', () async {
+    final source = await File('${root.path}/회의.wav').writeAsBytes(wav(seconds: 40));
+    final date = DateTime(2024, 3, 9, 14, 20);
+    await source.setLastModified(date);
+    final first = await service.importAudioFile(source.path);
+    expect(first.createdAt, date);
+    final folder = await service.createCollection('프로젝트');
+    await service.renameRecording(first, '첫 회의');
+    await service.setCollection(first, folder.id);
+    await service.setFavorite(first, true);
+    await service.saveTranscript(first, const TranscriptionResult(
+      text: '내용 수정', speakerLabels: {0: '담당자'},
+      segments: [TranscriptSegment(startSeconds: 5, endSeconds: 7, text: '내용 수정', speaker: 0)],
+    ));
+    final second = await service.importAudioFile(source.path);
+    await service.moveToTrash(second);
+    final library = await service.backupRoot();
+    final zip = File('${root.path}/outside.zip');
+    await LibraryBackup.export(zip, await service.loadRecordings(), await service.loadCollections());
+    await library.rename('${root.path}/old-install');
+    final fresh = await service.backupRoot();
+    expect(await service.loadRecordings(), isEmpty);
+    expect(await LibraryBackup.restore(zip, fresh, {}), (added: 2, skipped: 0));
+    final restored = await service.loadRecordings();
+    final meeting = restored.singleWhere((r) => !r.isDeleted);
+    expect(meeting.createdAt, date);
+    expect(meeting.title, '첫 회의');
+    expect(meeting.isFavorite, isTrue);
+    expect(meeting.collectionId, (await service.loadCollections()).single.id);
+    expect(meeting.transcript, '내용 수정');
+    expect(meeting.speakerLabels, {0: '담당자'});
+    expect(meeting.segments.single.startSeconds, 5);
+    expect(await File(meeting.audioPaths.single).readAsBytes(), await source.readAsBytes());
+    expect(restored.singleWhere((r) => r.isDeleted).id, second.id);
+    await service.renameRecording(meeting, '새 제목');
+    final ids = restored.map((r) => r.id).toSet();
+    expect(await LibraryBackup.restore(zip, fresh, ids), (added: 0, skipped: 2));
+    expect((await service.loadRecordings()).singleWhere((r) => !r.isDeleted).title, '새 제목');
+  });
+
+  test('a damaged second audio entry commits nothing; legacy TXT also restores', () async {
+    final library = await service.backupRoot();
+    for (final name in ['a', 'b']) {
+      final file = await File('${library.path}/$name.wav').writeAsBytes(wav());
+      await File('${file.path}.txt').writeAsString('legacy');
+    }
+    final zip = File('${root.path}/legacy.zip');
+    await LibraryBackup.export(zip, await service.loadRecordings(), []);
+    final original = await zip.readAsBytes();
+    final damaged = Uint8List.fromList(original);
+    final secondHeader = latin1.decode(damaged).lastIndexOf('RIFF');
+    expect(secondHeader, greaterThan(0));
+    damaged[secondHeader] ^= 1;
+    await zip.writeAsBytes(damaged);
+    final fresh = await library.parent.createTemp('empty-');
+    await expectLater(LibraryBackup.restore(zip, fresh, {}), throwsFormatException);
+    expect(await fresh.list().toList(), isEmpty);
+    await zip.writeAsBytes(original);
+    await library.rename('${root.path}/old');
+    await LibraryBackup.restore(zip, await service.backupRoot(), {});
+    expect((await service.loadRecordings()).map((r) => r.transcript), ['legacy', 'legacy']);
+  });
+
+  test('backups exclude unrelated files and reject extra paths without writing', () async {
+    final source = await File('${root.path}/in.wav').writeAsBytes(wav());
+    final recording = await service.importAudioFile(source.path);
+    await File('${recording.storagePath}/unrelated.txt').writeAsString('not a transcript');
+    final zip = File('${root.path}/outside.zip');
+    await LibraryBackup.export(zip, [recording], []);
+    final archive = ZipDecoder().decodeBytes(await zip.readAsBytes());
+    expect(archive.files.map((f) => f.name), ['audio/0/0.wav', 'spokenlog.json']);
+    archive.addFile(ArchiveFile.string('../outside.txt', 'not allowed')
+      ..compression = CompressionType.none);
+    await zip.writeAsBytes(ZipEncoder().encode(archive));
+    final empty = await root.createTemp('fresh-');
+    await expectLater(LibraryBackup.restore(zip, empty, {}), throwsFormatException);
+    expect(empty.listSync(), isEmpty);
+    expect(File('${root.path}/outside.txt').existsSync(), isFalse);
+  });
+
+  test('different legacy files with the same name coexist; duplicate IDs fail export', () async {
+    final library = await service.backupRoot();
+    final file = await File('${library.path}/meeting.wav').writeAsBytes(wav());
+    final first = (await service.loadRecordings()).single;
+    final zip = File('${root.path}/one.zip');
+    await expectLater(LibraryBackup.export(zip, [first, first], []), throwsFormatException);
+    await LibraryBackup.export(zip, [first], []);
+    await file.writeAsBytes(wav(seconds: 3));
+    final second = (await service.loadRecordings()).single;
+    final ids = {await LibraryBackup.portableId(second)};
+    expect(await LibraryBackup.restore(zip, library, ids), (added: 1, skipped: 0));
+    final both = await service.loadRecordings();
+    expect(both, hasLength(2));
+    final all = await Future.wait(both.map(LibraryBackup.portableId));
+    expect(await LibraryBackup.restore(zip, library, all.toSet()), (added: 0, skipped: 1));
+  });
+
+  test('Groq accepts a silent part without losing the next timestamp', () async {
+    final first = await File('${root.path}/1.wav').writeAsBytes(wav());
+    final next = await File('${root.path}/2.wav').writeAsBytes(wav());
+    var part = 0;
+    final result = await http.runWithClient(
+      () => GroqTranscriptionService().transcribeRecording(
+        recording: item([first, next]), apiKey: 'test', model: 'test',
+        language: TranscriptionLanguage.auto),
+      () => MockClient((_) async => http.Response(part++ == 0
+          ? '{"text":"","duration":3}'
+          : '{"text":"ok","segments":[{"text":"ok","start":1,"end":2}]}', 200)),
+    );
+    expect(result.text, 'ok');
+    expect(result.segments.single.startSeconds, 4);
+  });
+
   test('reload does not recover the currently active recording', () async {
     await service.start();
     final metadata = File('${File(audioPath!).parent.path}/session.json');
-    await service.loadRecordings();
+    expect(await service.loadRecordings(), isEmpty);
+    final live = RecordingItem(
+      id: 'live',
+      storagePath: metadata.parent.path,
+      createdAt: DateTime.now(),
+      chunks: [RecordingChunk(audioPath: audioPath!, durationMs: 1)],
+    );
+    await expectLater(service.moveToTrash(live), throwsStateError);
+    await expectLater(service.permanentlyDeleteRecording(live), throwsStateError);
     expect(jsonDecode(await metadata.readAsString())['state'], 'recording');
     await service.stop();
+    expect(await service.loadRecordings(), hasLength(1));
   });
 }

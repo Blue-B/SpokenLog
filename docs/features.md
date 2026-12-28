@@ -17,6 +17,14 @@ Active recordings periodically checkpoint metadata. Interrupted WAV sessions are
 
 There is no app-imposed recording timer, but recording is not unlimited. At 16 kHz mono 16-bit PCM, audio uses about 115 MB per hour. Conventional WAV's roughly 4 GB size limit corresponds to about 37 hours per file; this is a format ceiling, not a tested recording guarantee. Free space, battery, OS interruptions and memory can limit usable duration much earlier. Local transcription still loads the whole WAV into memory. A near-one-hour synthetic file was transcribed successfully, but continuous microphone recording for that duration was not tested.
 
+## Backups (0.2.7 and later)
+
+Open **Settings → Backup and restore**. Save the ZIP outside the app before uninstalling or switching distribution channels. On iOS, use **Save to Files** in the share sheet. Keep the ZIP private: it is **not encrypted**. It includes recordings, transcription edits, timestamps, speaker labels, recording dates, collections, favorites and Trash (original 30-day deadline). It does not include credentials, settings or models.
+
+After reinstalling, choose **Restore from backup ZIP**. Only missing recordings are added; existing entries are not overwritten. No transcription request or account is required. A backup is a snapshot, not sync. Deleting a recording does not erase existing backups.
+
+Android can also save to a folder you choose. With automatic backup enabled, keep the app open after changes and check the last successful backup before uninstalling. Allow space for the entire library, temporary files and two recent automatic ZIPs. The app verifies the new copy before removing its older automatic copy when permitted. Manual copies are independent. Select the folder again after reinstalling.
+
 ## Imported files
 
 | Format | Local transcription | Cloud transcription |
@@ -30,7 +38,7 @@ On Android the import picker opens in the Samsung Voice Recorder folder (`Record
 
 Large non-WAV files above the current cloud upload chunk limit are not automatically split. Large WAV cloud uploads use temporary WAV chunks that are cleaned up afterward. The original recording remains one file.
 
-Imported files are copied into the library. The original file is not modified or moved. Format support does not imply every engine and device combination has passed runtime validation; check the [known issues](installation.md#known-issues).
+Imported files are copied into the library. The original file is not modified or moved. The calendar uses the source modification time when available and valid, otherwise the import time. A modification date may differ from the actual recording date. Format support does not imply every engine and device combination has passed runtime validation; check the [known issues](installation.md#known-issues).
 
 ## Transcription engines
 

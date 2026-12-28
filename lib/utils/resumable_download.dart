@@ -27,7 +27,7 @@ Future<void> downloadWithResume(
       final offset = await part.exists() ? await part.length() : 0;
       final request = http.Request('GET', uri);
       if (offset > 0) request.headers['range'] = 'bytes=$offset-';
-      final response = await client.send(request);
+      final response = await client.send(request).timeout(stallTimeout);
 
       // 206 continues the partial file; 200 means the server ignored Range.
       final resumed = offset > 0 && response.statusCode == 206;

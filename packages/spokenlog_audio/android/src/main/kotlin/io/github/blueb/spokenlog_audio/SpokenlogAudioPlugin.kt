@@ -34,6 +34,7 @@ class SpokenlogAudioPlugin :
     private lateinit var channel: MethodChannel
     private var binding: ActivityPluginBinding? = null
     private var pendingResult: MethodChannel.Result? = null
+    private val backups = BackupDocuments()
     private val main = Handler(Looper.getMainLooper())
 
     override fun onAttachedToEngine(flutterPluginBinding: FlutterPlugin.FlutterPluginBinding) {
@@ -55,6 +56,9 @@ class SpokenlogAudioPlugin :
     override fun onDetachedFromActivityForConfigChanges() = onDetachedFromActivity()
 
     override fun onDetachedFromActivity() {
+        pendingResult?.error("detached", "Audio picker closed", null)
+        pendingResult = null
+        backups.cancel()
         binding?.removeActivityResultListener(this)
         binding = null
     }
@@ -79,7 +83,17 @@ class SpokenlogAudioPlugin :
             }
 
             "pickAudio" -> {
-                pickAudio(result)
+                try {
+                    pickAudio(result)
+                } catch (e: Exception) {
+                    pendingResult = null
+                    result.error("picker_failed", e.message, null)
+                }
+            }
+
+            "saveBackup", "chooseBackupFolder", "autoBackup", "forgetBackupFolder" -> {
+                val activity = binding?.activity ?: return result.error("no_activity", "No foreground activity", null)
+                backups.handle(activity, call, result)
             }
 
             // Opens the system installer for a downloaded update. Android asks the
@@ -102,17 +116,20 @@ class SpokenlogAudioPlugin :
 
             // Length of a file kept in its original format (m4a, mp3, ...); 0 if unknown.
             "durationMs" -> {
-                val retriever = MediaMetadataRetriever()
-                val ms =
-                    try {
-                        retriever.setDataSource(call.argument<String>("path")!!)
-                        retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
-                    } catch (e: Exception) {
-                        0L
-                    } finally {
-                        retriever.release()
-                    }
-                result.success(ms)
+                val path = call.argument<String>("path")!!
+                Thread {
+                    val ms =
+                        runCatching {
+                            val retriever = MediaMetadataRetriever()
+                            try {
+                                retriever.setDataSource(path)
+                                retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull()
+                            } finally {
+                                retriever.release()
+                            }
+                        }.getOrNull() ?: 0L
+                    main.post { result.success(ms) }
+                }.start()
             }
 
             else -> {
@@ -150,7 +167,9 @@ class SpokenlogAudioPlugin :
         resultCode: Int,
         data: Intent?,
     ): Boolean {
-        if (requestCode != PICK_AUDIO_REQUEST) return false
+        if (requestCode != PICK_AUDIO_REQUEST) {
+            return backups.onResult(requestCode, resultCode, data)
+        }
         val result = pendingResult ?: return true
         pendingResult = null
         val activity = binding?.activity
@@ -180,6 +199,17 @@ class SpokenlogAudioPlugin :
                         activity.contentResolver.openInputStream(uri)!!.use { input ->
                             target.outputStream().use { input.copyTo(it) }
                         }
+                        // Copying to cache otherwise stamps every old recording with today's date.
+                        runCatching {
+                            val column = DocumentsContract.Document.COLUMN_LAST_MODIFIED
+                            activity.contentResolver.query(uri, arrayOf(column), null, null, null)?.use {
+                                val idx = it.getColumnIndex(column)
+                                if (idx >= 0 && it.moveToFirst()) {
+                                    val modified = it.getLong(idx)
+                                    if (modified in 1L..System.currentTimeMillis()) target.setLastModified(modified)
+                                }
+                            }
+                        }
                         target.path
                     }
                 main.post { result.success(paths) }
@@ -200,7 +230,13 @@ class SpokenlogAudioPlugin :
 
     /** Last path part of a provider-supplied name, e.g. "../../x.wav" -> "x.wav". */
     private fun safeFileName(name: String?): String {
-        val base = name.orEmpty().substringAfterLast('/').substringAfterLast('\\').replace("\u0000", "").trim()
+        val base =
+            name
+                .orEmpty()
+                .substringAfterLast('/')
+                .substringAfterLast('\\')
+                .replace("\u0000", "")
+                .trim()
         return if (base.isEmpty() || base == "." || base == "..") "audio" else base
     }
 

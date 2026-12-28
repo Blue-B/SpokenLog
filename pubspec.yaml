@@ -2,7 +2,7 @@ name: voice_transcriber
 publish_to: 'none'
 description: >-
   SpokenLog - local-first cross-platform recorder and transcription workspace.
-version: 0.2.5+17
+version: 0.2.7+19
 
 environment:
   sdk: '>=3.12.0 <4.0.0'
@@ -25,6 +25,7 @@ dependencies:
   google_sign_in: ^7.2.0
   google_mobile_ads: ^9.2.0
   crypto: ^3.0.8
+  archive: ^4.3.0
   share_plus: ^13.3.1
   package_info_plus: ^10.2.2
 

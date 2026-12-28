@@ -33,6 +33,8 @@ import '../utils/formatters.dart';
 import '../widgets/transcript_editor_dialog.dart';
 import '../widgets/mobile_library_widgets.dart';
 import '../widgets/app_settings_sheet.dart';
+import '../widgets/backup_dialog.dart';
+import '../services/backup_service.dart';
 import '../widgets/cloud_credentials_dialog.dart';
 import '../widgets/cloud_connection_help.dart';
 import '../widgets/drag_selection_list.dart';
@@ -70,6 +72,13 @@ class _HomeScreenState extends State<HomeScreen> {
   late final _recording = widget.recordingService ?? RecordingService();
   late final _settings = widget.settingsService ?? SettingsService();
   final _transcriptExport = TranscriptExportService();
+  final _backups = BackupService();
+  bool _managingFiles = false;
+  final _deferredImports = <String>[];
+
+  bool get _libraryBusy => _loading || _isRecording || _startingRecording ||
+      _importingFiles || _transcribing.isNotEmpty || _pendingTranscription.isNotEmpty ||
+      _batchTranscriptionRunning || _managingFiles;
   final _updates = UpdateService();
   final _groq = GroqTranscriptionService();
   final _cloudflare = CloudflareTranscriptionService();
@@ -408,12 +417,17 @@ class _HomeScreenState extends State<HomeScreen> {
 
   /// Imports files shared into the app on iOS (Voice Memos > Share > SpokenLog).
   Future<void> _importSharedFiles() async {
-    if (!Platform.isIOS) return;
+    if (!Platform.isIOS || _managingFiles) return;
     try {
       final paths =
           await _audioChannel.invokeListMethod<String>('takeOpenedFiles') ??
               const [];
-      if (paths.isNotEmpty && mounted) await _importAudioPaths(paths);
+      _deferredImports.addAll(paths);
+      if (_deferredImports.isNotEmpty && mounted && !_managingFiles) {
+        final pending = _deferredImports.toList();
+        _deferredImports.clear();
+        await _importAudioPaths(pending);
+      }
     } catch (_) {
       _message(_t('공유된 파일을 가져오지 못했습니다.', 'Could not import shared files.'),
           error: true);
@@ -540,6 +554,7 @@ class _HomeScreenState extends State<HomeScreen> {
         _trashCleanupDone = true;
         await _recording.purgeExpiredTrash();
       }
+      final captured = DateTime.now();
       final items = await _recording.loadRecordings();
       final collections = await _recording.loadCollections();
       if (!mounted) return;
@@ -559,6 +574,9 @@ class _HomeScreenState extends State<HomeScreen> {
           _selectedRecordingId = visible.isEmpty ? null : visible.first.id;
         }
       });
+      _backups.schedule(items, collections, captured: captured, busy: () => _libraryBusy,
+        onFailure: () => _message(_t('자동 백업에 실패했어요. 설정에서 백업 폴더와 용량을 확인하세요.',
+            'Auto backup failed. Check the backup folder and space.'), error: true));
     } catch (e) {
       if (!mounted) return;
       setState(() => _loading = false);
@@ -591,7 +609,7 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Future<void> _startRecording() async {
-    if (_startingRecording || _isRecording) return;
+    if (_startingRecording || _isRecording || _managingFiles) return;
     _startingRecording = true;
     try {
       await _stopPlayback();
@@ -1027,6 +1045,7 @@ class _HomeScreenState extends State<HomeScreen> {
             .catchError((Object _) => null);
         if (converted != null) {
           item = converted;
+          _waveformFutures.remove(item.id);
           await _reload();
         }
       }
@@ -1683,6 +1702,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 onTranscription: () => unawaited(_openSettings()),
                 onDisplayLanguage: () => unawaited(_showLanguageSettings()),
                 onStorage: () => unawaited(_showStorageManagement()),
+                onBackup: () => unawaited(_showStorageManagement(backup: true)),
                 onAiConnection: _mcpSupported
                     ? () => unawaited(_showMcpSettings())
                     : null,
@@ -1756,18 +1776,27 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  Future<void> _showStorageManagement() async {
-    if (_loading || _isRecording || _startingRecording || _importingFiles ||
-        _transcribing.isNotEmpty || _pendingTranscription.isNotEmpty || _batchTranscriptionRunning) {
-      _message(_t('녹음, 가져오기, 전사가 끝난 뒤 정리해 주세요.',
-          'Wait for recording, import and transcription to finish.'), error: true);
+  Future<void> _showStorageManagement({bool backup = false}) async {
+    if (_libraryBusy || _backups.running) {
+      _message(_t('녹음, 가져오기, 받아쓰기, 백업이 끝난 뒤 다시 시도해 주세요.',
+          'Wait for recording, import, transcription or backup to finish.'), error: true);
       return;
     }
-    await _stopPlayback();
-    if (!mounted) return;
-    await showDialog<void>(context: context, barrierDismissible: false,
-        builder: (_) => StorageManagementDialog(
-          onClearSettings: _settings.clearAppSettings, useEnglish: _useEnglish));
+    _managingFiles = true;
+    try {
+      await _stopPlayback();
+      if (!mounted) return;
+      await showDialog<void>(context: context, barrierDismissible: false,
+          builder: (_) => backup
+              ? BackupDialog(service: _backups, recordings: _recording, english: _useEnglish)
+              : StorageManagementDialog(
+                  onClearSettings: () async {
+                    await _backups.disable();
+                    await _settings.clearAppSettings();
+                  }, useEnglish: _useEnglish));
+    } finally {
+      _managingFiles = false;
+    }
     if (!mounted) return;
     // A settings reset deletes the MCP switch and secret; stop the old server too.
     if (_mcp != null && !await _settings.getMcpEnabled()) {
@@ -1776,6 +1805,7 @@ class _HomeScreenState extends State<HomeScreen> {
     }
     _clearBatchSelection();
     await _reload();
+    await _importSharedFiles();
     await _loadTranscriptionPreference();
     await _loadUiPreferences();
   }
@@ -3019,8 +3049,8 @@ class _HomeScreenState extends State<HomeScreen> {
         title: Text(_t('휴지통으로 이동할까요?', 'Move to Trash?')),
         content: Text(
           _t(
-            '“${_title(item)}”은(는) 휴지통으로 이동합니다. 휴지통에서 다시 복원할 수 있습니다.',
-            '“${_title(item)}” will be moved to Trash and can be restored later.',
+            '“${_title(item)}”은(는) 휴지통으로 이동합니다. 30일 후에는 완전히 삭제됩니다.',
+            '“${_title(item)}” will be permanently deleted after 30 days in Trash.',
           ),
         ),
         actions: [
@@ -3251,7 +3281,7 @@ class _HomeScreenState extends State<HomeScreen> {
       _message(_t('녹음을 종료한 뒤 파일을 가져와 주세요.', 'Stop recording before importing files.'), error: true);
       return;
     }
-    if (_importingFiles) return;
+    if (_importingFiles || _managingFiles) return;
 
     final uniquePaths = paths
         .where((path) => path.trim().isNotEmpty)
@@ -3707,13 +3737,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
   Future<void> _batchTrash() async {
     final items = _batchSelectedItems;
-    for (final item in items) {
-      if (!item.isDeleted) {
-        await _recording.moveToTrash(item);
-      }
-    }
-    _clearBatchSelection();
-    await _reload();
+    await _deleteBatch(items.where((item) => !item.isDeleted), permanent: false);
   }
 
   Future<void> _batchRestore() async {
@@ -3759,11 +3783,30 @@ class _HomeScreenState extends State<HomeScreen> {
     );
     if (confirmed != true) return;
 
+    await _deleteBatch(items, permanent: true);
+  }
+
+  Future<void> _deleteBatch(Iterable<RecordingItem> items, {required bool permanent}) async {
+    var failures = 0;
+    if (items.any((item) => item.id == _activePlayback?.id)) await _stopPlayback();
     for (final item in items) {
-      await _recording.permanentlyDeleteRecording(item);
+      try {
+        if (permanent) {
+          await _recording.permanentlyDeleteRecording(item);
+        } else {
+          await _recording.moveToTrash(item);
+        }
+      } catch (_) {
+        failures++;
+      }
     }
     _clearBatchSelection();
     await _reload();
+    if (failures > 0) {
+      _message(_t('$failures개를 삭제하지 못했어요.', 'Could not delete $failures recordings.'), error: true);
+    } else if (!permanent) {
+      _message(_t('휴지통으로 옮겼어요. 30일 후 완전히 삭제됩니다.', 'Moved to Trash. Permanently deleted after 30 days.'));
+    }
   }
 
   Future<void> _jumpToSearchMatch(RecordingItem item) async {
@@ -4247,6 +4290,10 @@ class _HomeScreenState extends State<HomeScreen> {
             const SizedBox(height: 9),
             totalText,
           ],
+          if (_libraryScope == 'trash' && scoped.isNotEmpty)
+            Text(_t('휴지통으로 옮긴 지 30일이 지나면 완전히 삭제됩니다.',
+                'Permanently deleted after 30 days in Trash.'),
+                style: Theme.of(context).textTheme.bodySmall),
         ],
       ),
     );
@@ -6560,8 +6607,8 @@ class _HomeScreenState extends State<HomeScreen> {
                     'Add a recording to favorites from its menu to see it here.'))
             : _libraryScope == 'trash'
                 ? (Icons.delete_outline_rounded, _t('휴지통이 비어 있습니다.', 'Trash is empty.'),
-                    _t('휴지통으로 옮긴 녹음은 여기서 복원하거나 완전히 삭제할 수 있습니다.',
-                        'Recordings moved to Trash can be restored or deleted here.'))
+                    _t('휴지통으로 옮긴 녹음은 30일 동안 복원할 수 있습니다.',
+                        'Recordings can be restored for 30 days.'))
                 : _libraryScope.startsWith('collection:')
                     ? (Icons.folder_open_rounded, _t('이 보관함은 비어 있습니다.', 'This collection is empty.'),
                         _t('녹음 메뉴에서 보관함으로 옮길 수 있습니다.',
@@ -6636,6 +6683,7 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   void dispose() {
     if (Platform.isIOS) _audioChannel.setMethodCallHandler(null);
+    _backups.dispose();
     unawaited(_mcp?.stop());
     _transcribeTicker?.cancel();
     _recordingTicker?.cancel();

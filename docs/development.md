@@ -35,12 +35,12 @@ Use the same runner setup as above. Set `SPOKENLOG_UPLOAD_KEYSTORE` to the absol
 
 ```sh
 flutter build appbundle --release --dart-define=SPOKENLOG_PLAY=true \
-  --build-name=0.2.6 --build-number=18
+  --build-name=0.2.7 --build-number=19
 ```
 
 The bundle is `build/app/outputs/bundle/release/app-release.aab`. This build has no GitHub updater or APK install permission, and does not enable SpokenLog cloud accounts or ads. It retains both local transcription and user-configured cloud providers. A regular `flutter build apk --release` is still the direct-download build.
 
-The Play install is signed differently from the existing GitHub APK. Before removing a GitHub installation, export important recordings and transcripts outside the app. Re-import the audio in the Play app; this does not restore the old library, edits or collections.
+Do not assume Play and GitHub signatures are compatible. Before uninstalling, save a backup ZIP outside the app if available (0.2.7+). On older builds export audio and transcripts separately; importing audio alone does not recover edits or collections.
 
 ## CI and device checks
 

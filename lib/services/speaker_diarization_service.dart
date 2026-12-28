@@ -7,6 +7,7 @@ import '../models/transcription_error.dart';
 import '../models/transcription_result.dart';
 import 'speaker_diarization_model_manager.dart';
 import 'sherpa_runtime.dart';
+import 'local_wav_input.dart';
 
 class SpeakerTurn {
   const SpeakerTurn({
@@ -40,16 +41,11 @@ class SpeakerDiarizationService {
       );
     }
 
-    final unsupported = recording.audioPaths
-        .where((path) => !path.toLowerCase().endsWith('.wav'))
-        .toList();
-    if (unsupported.isNotEmpty) {
-      throw const TranscriptionException(
-        kind: TranscriptionErrorKind.unsupportedFormat,
-        provider: 'Speaker diarization',
-        message: '로컬 화자 구분은 현재 WAV 녹음에서 지원됩니다.',
-      );
-    }
+    await ensureLocalWavInputs(
+      audioPaths: recording.audioPaths,
+      provider: 'Speaker diarization',
+      containerHint: '화자 구분에는 WAV 파일이 필요합니다.',
+    );
 
     final paths = await _modelManager.paths();
     final allTurns = <SpeakerTurn>[];
@@ -168,6 +164,11 @@ Map<String, dynamic> _runDiarization(_DiarizationRequest request) {
 
   final diarizer = sherpa.OfflineSpeakerDiarization(config);
   final wave = sherpa.readWave(request.audioPath);
+  ensureDecodedWaveUsable(
+    sampleCount: wave.samples.length,
+    sampleRate: wave.sampleRate,
+    provider: 'Speaker diarization',
+  );
 
   if (diarizer.sampleRate != wave.sampleRate) {
     throw Exception(

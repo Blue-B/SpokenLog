@@ -150,7 +150,7 @@ class GroqTranscriptionService {
       }
 
       final decoded = jsonDecode(utf8.decode(response.bodyBytes));
-      if (decoded is! Map) {
+      if (decoded is! Map || decoded['text'] is! String) {
         throw const TranscriptionException(
           kind: TranscriptionErrorKind.unknown,
           provider: 'Groq',
@@ -158,17 +158,9 @@ class GroqTranscriptionService {
         );
       }
 
-      final result = TranscriptionResult.fromJson(
-        Map<String, dynamic>.from(decoded),
-      );
-      if (result.text.isEmpty) {
-        throw const TranscriptionException(
-          kind: TranscriptionErrorKind.unknown,
-          provider: 'Groq',
-          message: 'Groq 응답에 전사문이 없습니다.',
-        );
-      }
-      return result;
+      // A silent part still advances the timeline. Only reject an empty
+      // transcript after all parts have been processed.
+      return TranscriptionResult.fromJson(Map<String, dynamic>.from(decoded));
     } on TranscriptionException {
       rethrow;
     } on TimeoutException {

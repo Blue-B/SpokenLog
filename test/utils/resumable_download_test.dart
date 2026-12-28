@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -39,6 +40,18 @@ void main() {
     });
     return (server, ranges);
   }
+
+  test('times out before headers too', () async {
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    server.listen((_) {});
+    addTearDown(() => server.close(force: true));
+    await expectLater(
+      downloadWithResume(Uri.parse('http://127.0.0.1:${server.port}/m'),
+          File('${dir.path}/stalled'), attempts: 1, onProgress: (_) {},
+          stallTimeout: const Duration(milliseconds: 150)),
+      throwsA(isA<TimeoutException>()),
+    );
+  });
 
   test('resumes from the received byte after the connection drops', () async {
     final (server, ranges) = await serve(drops: 2);

@@ -26,6 +26,8 @@ See the [latest release notes](https://github.com/Blue-B/SpokenLog/releases/late
 
 Only install files from a source you trust. `SHA256SUMS.txt` is provided to check download integrity. Back up important recordings and transcripts before replacing or removing an installation.
 
+An Android update with a compatible signing certificate normally keeps the library. Uninstalling removes the app's local data. Do not rely on Android Auto Backup for a recording library. If **Settings → Backup and restore** is available, [save a ZIP](features.md#backups-027-and-later) first. On older versions, export audio and transcripts separately.
+
 The Android APK currently uses a development signing key. Much older APKs signed with a different key may reject an in-place update. Do not uninstall just to work around that error without backing up your data.
 
 ## Mac installation
@@ -61,6 +63,6 @@ These are documented installation routes, not completed SpokenLog device tests. 
 
 See [desktop removal and data management](desktop-removal.md). Back up important data first. Mobile uninstall, offload and reinstall do not all preserve data in the same way.
 
-## Future store releases
+## Store releases
 
-We plan to publish SpokenLog on the Apple App Store and Google Play when funding and other release requirements allow. This includes production signing, real-device validation and the stores' review requirements. There is no announced release date, and store approval is not guaranteed.
+SpokenLog is available on [Google Play in South Korea](https://play.google.com/store/apps/details?id=io.github.blueb.spokenlog). Updates for that installation come through Google Play. There is no announced Apple App Store release date.

@@ -12,6 +12,7 @@ class AppSettingsSheet extends StatelessWidget {
     required this.onDisplayLanguage,
     this.useEnglish = false,
     this.onStorage,
+    this.onBackup,
     this.onLicenses,
     this.onPrivacyPolicy,
     this.onAiConnection,
@@ -28,6 +29,7 @@ class AppSettingsSheet extends StatelessWidget {
   final VoidCallback onDisplayLanguage;
   final bool useEnglish;
   final VoidCallback? onStorage;
+  final VoidCallback? onBackup;
   final VoidCallback? onLicenses;
   final VoidCallback? onPrivacyPolicy;
   final VoidCallback? onAiConnection;
@@ -160,6 +162,12 @@ class AppSettingsSheet extends StatelessWidget {
                     _t('메뉴와 버튼에 쓰는 언어', 'Language of menus and buttons'),
                     onDisplayLanguage,
                     value: languageLabel),
+                if (onBackup != null)
+                  entry('settings-backup', Icons.settings_backup_restore_rounded,
+                      _t('백업 및 복원', 'Backup and restore'),
+                      _t('앱을 지우기 전에 녹음과 받아쓰기 저장',
+                          'Save recordings and transcripts before uninstalling'),
+                      onBackup!),
                 if (onStorage != null)
                   entry('settings-storage', Icons.cleaning_services_outlined,
                       _t('저장공간 정리', 'Free up space'),

@@ -120,6 +120,13 @@ class RecordingService {
     return dir;
   }
 
+  Future<Directory> backupRoot() {
+    if (_starting || _activeSessionDir != null) {
+      throw StateError('Finish recording before restoring.');
+    }
+    return _recordingsDirectory();
+  }
+
   Future<File> _collectionsFile() async {
     final root = await _recordingsDirectory();
     return File(
@@ -434,11 +441,12 @@ class RecordingService {
 
   Future<List<RecordingItem>> loadRecordings() async {
     final root = await _recordingsDirectory();
-    final entities = await root.list().toList();
+    final entities = await root.list(followLinks: false).toList();
     final items = <RecordingItem>[];
 
     for (final entity in entities) {
       if (entity is Directory) {
+        if (entity.path == _activeSessionDir?.path) continue;
         final item = await _loadSession(entity);
         if (item != null) items.add(item);
       } else if (entity is File && _isSupportedAudioPath(entity.path)) {
@@ -492,14 +500,14 @@ class RecordingService {
           final fileName = chunk['file']?.toString();
           if (fileName != null) {
             durations[fileName] =
-                (chunk['durationMs'] as num?)?.toInt() ?? 0;
+                int.tryParse(chunk['durationMs'].toString()) ?? 0;
           }
         }
       }
     }
 
     final audioFiles = await dir
-        .list()
+        .list(followLinks: false)
         .where(
           (entity) => entity is File && _isSupportedAudioPath(entity.path),
         )
@@ -662,6 +670,11 @@ class RecordingService {
 
     final root = await _recordingsDirectory();
     final now = DateTime.now();
+    // Android's picker preserves the provider timestamp on its cache copy.
+    // A modification time is a best effort, not necessarily a capture time.
+    final modified = await source.lastModified();
+    final importedAt = modified.millisecondsSinceEpoch > 0 && !modified.isAfter(now)
+        ? modified : now;
     final suffix = (now.microsecondsSinceEpoch % 1000000)
         .toString()
         .padLeft(6, '0');
@@ -697,7 +710,7 @@ class RecordingService {
         'version': 5,
         'id': sessionId,
         'title': title,
-        'createdAt': now.toIso8601String(),
+        'createdAt': importedAt.toIso8601String(),
         'state': 'completed',
         'audioLayout': 'single_file',
         'imported': true,
@@ -721,7 +734,7 @@ class RecordingService {
       return RecordingItem(
         id: sessionId,
         title: title,
-        createdAt: now,
+        createdAt: importedAt,
         chunks: [
           RecordingChunk(
             audioPath: targetPath,
@@ -836,7 +849,15 @@ class RecordingService {
     await _writeRecordingMetadata(item, metadata);
   }
 
+  void _requireStopped(RecordingItem item) {
+    if (_activeSessionDir?.path == item.storagePath ||
+        (_activeAudioPath != null && item.audioPaths.contains(_activeAudioPath))) {
+      throw StateError('Stop recording before deleting it.');
+    }
+  }
+
   Future<void> moveToTrash(RecordingItem item) async {
+    _requireStopped(item);
     final metadata = await _recordingMetadata(item);
     metadata['deletedAt'] = DateTime.now().toIso8601String();
     await _writeRecordingMetadata(item, metadata);
@@ -849,6 +870,7 @@ class RecordingService {
   }
 
   Future<void> deleteRecording(RecordingItem item) async {
+    _requireStopped(item);
     if (item.isLegacy) {
       for (final chunk in item.chunks) {
         final audio = File(chunk.audioPath);

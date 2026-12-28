@@ -462,6 +462,15 @@ void main() {
       final language = find.byKey(const ValueKey('settings-display-language'));
       final speech = find.byKey(const ValueKey('settings-transcription'));
       final cloud = find.byKey(const ValueKey('settings-groq'));
+      final backup = find.byKey(const ValueKey('settings-backup'));
+      await tester.ensureVisible(backup);
+      await tester.tap(backup);
+      await tester.pumpAndSettle();
+      expect(find.text(english ? 'Restore from backup ZIP' : '백업 ZIP에서 복원'), findsOneWidget);
+      await tester.tap(find.widgetWithText(TextButton, english ? 'Close' : '닫기'));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(speech);
+      await tester.pumpAndSettle();
       // Speech first, optional online services next, app settings last.
       expect(tester.getTopLeft(speech).dy, lessThan(tester.getTopLeft(cloud).dy));
       expect(tester.getTopLeft(cloud).dy, lessThan(tester.getTopLeft(language).dy));
