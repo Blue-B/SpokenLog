@@ -190,11 +190,11 @@ List<Map<String, dynamic>> _decodeSenseVoiceBatch(
           ? wave.samples.length / wave.sampleRate
           : 0.0;
 
-      // SenseVoice is trained on short clips, so long recordings are decoded
-      // in windows cut at quiet points and the times shifted back.
+      // SenseVoice is trained on short clips, so recordings are cut at pauses,
+      // decoded piece by piece, and the times shifted back.
       final texts = <String>[];
       final segments = <Map<String, dynamic>>[];
-      for (final window in planAudioWindows(
+      for (final window in planAdaptiveSpeechWindows(
         wave.samples,
         wave.sampleRate,
         maxSeconds: _senseVoiceWindowSeconds,

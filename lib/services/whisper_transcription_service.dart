@@ -1,5 +1,7 @@
 import 'dart:io';
 import 'dart:isolate';
+import 'dart:math' as math;
+import 'dart:typed_data';
 
 import 'package:sherpa_onnx/sherpa_onnx.dart' as sherpa;
 
@@ -15,6 +17,24 @@ import 'sherpa_runtime.dart';
 /// Whisper drops everything past ~29.5 s. Pieces also become subtitle lines,
 /// so they are kept much shorter than that.
 const double _whisperMaxPieceSeconds = 12;
+
+/// Sizes whose pieces are cut by the recording's own levels. In conversations
+/// that was no worse than the plain cuts for these two; the other sizes were not
+/// compared and keep the plain cuts.
+bool whisperUsesAdaptivePieces(WhisperModelSize size) =>
+    size == WhisperModelSize.base || size == WhisperModelSize.small;
+
+/// sherpa-onnx stops Whisper after 6 tokens per second of audio. Korean takes
+/// about one token per syllable, so fast speech lost the end of its sentences.
+const int whisperTokensPerSecond = 10;
+
+/// Whether Whisper was stopped at [whisperTokensPerSecond] instead of ending the
+/// text itself. 224 is the most sherpa-onnx lets it write for one piece, and one
+/// token less counts too because the two sides round the length differently.
+bool whisperStoppedAtLimit({required int tokenCount, required double seconds}) {
+  final limit = math.min(224, (seconds * whisperTokensPerSecond).floor());
+  return tokenCount >= limit - 1;
+}
 
 class WhisperTranscriptionService {
   WhisperTranscriptionService(this._modelManager);
@@ -79,6 +99,7 @@ class WhisperTranscriptionService {
       tokensPath: paths.tokens,
       language: language.cloudCode ?? '',
       audioPaths: recording.audioPaths,
+      adaptivePieces: whisperUsesAdaptivePieces(_modelManager.size),
       // Phones: about four fast cores. PCs: 8 threads made Turbo ~28% faster than 4.
       numThreads: Platform.numberOfProcessors
           .clamp(1, Platform.isAndroid || Platform.isIOS ? 4 : 8)
@@ -150,6 +171,7 @@ class _WhisperDecodeRequest {
     required this.tokensPath,
     required this.language,
     required this.audioPaths,
+    required this.adaptivePieces,
     required this.numThreads,
   });
 
@@ -158,6 +180,7 @@ class _WhisperDecodeRequest {
   final String tokensPath;
   final String language;
   final List<String> audioPaths;
+  final bool adaptivePieces;
   final int numThreads;
 }
 
@@ -206,7 +229,10 @@ List<Map<String, dynamic>> _decodeWhisperBatch(
       // end become the subtitle times.
       final texts = <String>[];
       final segments = <Map<String, dynamic>>[];
-      for (final window in planSpeechWindows(
+      final planPieces = request.adaptivePieces
+          ? planAdaptiveSpeechWindows
+          : planSpeechWindows;
+      for (final window in planPieces(
         wave.samples,
         wave.sampleRate,
         maxSeconds: _whisperMaxPieceSeconds,
@@ -214,44 +240,37 @@ List<Map<String, dynamic>> _decodeWhisperBatch(
         final samples = wave.samples.sublist(window.start, window.end);
         final offset = window.start / wave.sampleRate;
         final pieceSeconds = samples.length / wave.sampleRate;
-        final stream = recognizer.createStream();
+        final result = _decodeWhisperPiece(
+          recognizer,
+          samples,
+          wave.sampleRate,
+        );
+        final text = _cleanWhisperText(result.text);
+        if (text.isEmpty) continue;
 
-        try {
-          stream.acceptWaveform(
-            samples: samples,
-            sampleRate: wave.sampleRate,
+        texts.add(text);
+        final timed = _buildWhisperTimestampSegments(
+          tokens: List<String>.from(result.tokens),
+          timestamps:
+              result.timestamps.map((value) => value.toDouble()).toList(),
+          durationSeconds: pieceSeconds,
+        );
+        if (timed.isEmpty) {
+          segments.add({
+            'start': offset,
+            'end': offset + pieceSeconds,
+            'text': text,
+          });
+        } else {
+          segments.addAll(
+            timed.map(
+              (segment) => {
+                ...segment,
+                'start': (segment['start'] as double) + offset,
+                'end': (segment['end'] as double) + offset,
+              },
+            ),
           );
-          recognizer.decode(stream);
-          final result = recognizer.getResult(stream);
-          final text = _cleanWhisperText(result.text);
-          if (text.isEmpty) continue;
-
-          texts.add(text);
-          final timed = _buildWhisperTimestampSegments(
-            tokens: List<String>.from(result.tokens),
-            timestamps:
-                result.timestamps.map((value) => value.toDouble()).toList(),
-            durationSeconds: pieceSeconds,
-          );
-          if (timed.isEmpty) {
-            segments.add({
-              'start': offset,
-              'end': offset + pieceSeconds,
-              'text': text,
-            });
-          } else {
-            segments.addAll(
-              timed.map(
-                (segment) => {
-                  ...segment,
-                  'start': (segment['start'] as double) + offset,
-                  'end': (segment['end'] as double) + offset,
-                },
-              ),
-            );
-          }
-        } finally {
-          stream.free();
         }
       }
 
@@ -266,6 +285,40 @@ List<Map<String, dynamic>> _decodeWhisperBatch(
   }
 
   return outputs;
+}
+
+/// Reads one piece with room for fast speech. Speech ends on its own; what is
+/// still going at the raised limit is Whisper repeating itself over noise, so
+/// that piece keeps the shorter default limit and gets no longer than before.
+sherpa.OfflineRecognizerResult _decodeWhisperPiece(
+  sherpa.OfflineRecognizer recognizer,
+  Float32List samples,
+  int sampleRate,
+) {
+  sherpa.OfflineRecognizerResult decode({int? tokensPerSecond}) {
+    final stream = recognizer.createStream();
+    try {
+      if (tokensPerSecond != null) {
+        stream.setOption(
+          key: 'max_tokens_per_second',
+          value: '$tokensPerSecond',
+        );
+      }
+      stream.acceptWaveform(samples: samples, sampleRate: sampleRate);
+      recognizer.decode(stream);
+      return recognizer.getResult(stream);
+    } finally {
+      stream.free();
+    }
+  }
+
+  final result = decode(tokensPerSecond: whisperTokensPerSecond);
+  return whisperStoppedAtLimit(
+    tokenCount: result.tokens.length,
+    seconds: samples.length / sampleRate,
+  )
+      ? decode()
+      : result;
 }
 
 List<Map<String, dynamic>> _buildWhisperTimestampSegments({
