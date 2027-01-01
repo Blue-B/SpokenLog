@@ -29,6 +29,7 @@ import '../services/recording_service.dart';
 import '../services/settings_service.dart';
 import '../services/transcript_export_service.dart';
 import '../services/update_service.dart';
+import '../services/play_update_service.dart';
 import '../utils/formatters.dart';
 import '../widgets/transcript_editor_dialog.dart';
 import '../widgets/mobile_library_widgets.dart';
@@ -181,6 +182,7 @@ class _HomeScreenState extends State<HomeScreen> {
       // After the first frame, so a failure can show a message.
       if (_mcpSupported) unawaited(_restoreMcp());
       if (UpdateService.supported) unawaited(_checkForUpdate());
+      if (PlayUpdateService.supported) unawaited(_checkForPlayUpdate());
     });
     unawaited(_loadTranscriptionPreference());
     unawaited(_loadUiPreferences());
@@ -268,6 +270,59 @@ class _HomeScreenState extends State<HomeScreen> {
 
   // Desktop only: phones suspend background apps, so a local server would vanish.
   bool get _mcpSupported => Platform.isWindows || Platform.isMacOS;
+
+  /// Offers a newer Google Play version once per launch; quiet when offline.
+  Future<void> _checkForPlayUpdate() async {
+    bool busy() => _libraryBusy || _backups.running;
+    // Ask only on the plain home screen: a restart would end a recording or
+    // transcription and lose the text in an open editor.
+    bool idle() => mounted && !busy() && (ModalRoute.of(context)?.isCurrent ?? true);
+    Future<void> untilIdle() async {
+      while (mounted && !idle()) {
+        await Future<void>.delayed(const Duration(seconds: 2));
+      }
+    }
+
+    final updates = PlayUpdateService();
+    try {
+      await untilIdle();
+      if (!await updates.download(canAsk: idle)) return;
+    } catch (_) {
+      return;
+    }
+    await untilIdle();
+    if (!mounted) return;
+    final accepted = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text(_t('업데이트 준비 완료', 'Update ready')),
+        content: Text(_t(
+          '새 버전을 받았습니다. 앱을 다시 시작해 설치할까요? 녹음과 받아쓰기는 그대로 남습니다.',
+          'The new version is downloaded. Restart the app to install it? Recordings and transcripts are kept.',
+        )),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: Text(_t('나중에', 'Later')),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: Text(_t('다시 시작', 'Restart')),
+          ),
+        ],
+      ),
+    );
+    if (accepted != true) return;
+    // An automatic backup starts a few seconds after a change; let it finish.
+    if (_backups.running) {
+      _message(_t('백업을 마치면 다시 시작합니다.', 'Restarting after the backup finishes.'));
+    }
+    while (mounted && !_libraryBusy && _backups.running) {
+      await Future<void>.delayed(const Duration(seconds: 1));
+    }
+    // Not if something was opened meanwhile; the next launch asks again.
+    if (idle()) updates.restart();
+  }
 
   /// Offers a newer GitHub release once per launch; quiet when offline.
   Future<void> _checkForUpdate() async {
